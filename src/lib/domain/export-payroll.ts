@@ -235,7 +235,7 @@ export async function collectMuster(monthKey?: string) {
     }),
     prisma.attendance.findMany({
       where: { date: { gte: first, lt: endExclusive } },
-      select: { userId: true, date: true },
+      select: { userId: true, date: true, type: true },
     }),
     prisma.leaveRequest.findMany({
       where: { status: "APPROVED", startDate: { lt: endExclusive }, endDate: { gte: first } },
@@ -250,10 +250,10 @@ export async function collectMuster(monthKey?: string) {
   const people = new Map<string, MusterPerson>(
     users.map((u) => [
       u.id,
-      { name: u.name, joinedDate: u.joinedDate, relievingDate: u.relievingDate, attended: new Set(), leaves: [] },
+      { name: u.name, joinedDate: u.joinedDate, relievingDate: u.relievingDate, attended: new Map(), leaves: [] },
     ])
   );
-  for (const a of attendances) people.get(a.userId)?.attended.add(a.date.toISOString().slice(0, 10));
+  for (const a of attendances) people.get(a.userId)?.attended.set(a.date.toISOString().slice(0, 10), a.type);
   for (const l of leaves) people.get(l.userId)?.leaves.push(l);
   const offdays = new Set(holidays.map((h) => h.date.toISOString().slice(0, 10)));
 

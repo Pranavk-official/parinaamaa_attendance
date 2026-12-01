@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { mustUser, requirePermission } from "@/lib/auth/auth-user";
 import { collectPayrollRows } from "@/lib/domain/export-payroll";
+import { MUSTER_LEGEND } from "@/lib/domain/muster";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -76,6 +77,17 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
             from={typeof from === "string" ? from : undefined}
             to={typeof to === "string" ? to : undefined}
           />
+          <div className="mt-4 flex flex-col gap-1 border-t pt-3 text-xs">
+            <p className="font-medium">Muster roll marks</p>
+            <dl className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+              {MUSTER_LEGEND.map(([code, meaning]) => (
+                <div key={code} className="flex gap-1.5">
+                  <dt className="font-mono font-medium text-foreground">{code}</dt>
+                  <dd>{meaning}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
         </CardContent>
       </Card>
 

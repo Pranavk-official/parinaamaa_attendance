@@ -13,8 +13,8 @@ export type MusterPerson = {
   name: string;
   joinedDate: Date | null;
   relievingDate: Date | null;
-  /** IST days ("YYYY-MM-DD") with a punch-in. */
-  attended: Set<string>;
+  /** IST days ("YYYY-MM-DD") with a punch-in, and where it was worked. */
+  attended: Map<string, "WFO" | "WFH" | "OFFDAY_WORK">;
   /** Approved leave only. */
   leaves: MusterLeave[];
 };
@@ -25,7 +25,18 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // Paid kinds print as codes and stay out of Total Leave, as on the paper sheet.
-const CODES = { PAID: "CL", COMPENSATORY: "CO" } as const;
+const CODES = { PAID: "L", COMPENSATORY: "CL" } as const;
+
+/** What each mark means; the Reports page prints this next to the export. */
+export const MUSTER_LEGEND: [code: string, meaning: string][] = [
+  ["0", "Present at the office"],
+  ["WH", "Worked from home"],
+  ["L", "Paid leave"],
+  ["CL", "Comp off"],
+  ["1 / 0.5", "Absent or unpaid leave, full or half day"],
+  ["_", "Not employed yet, or relieved"],
+  ["blank", "Weekend, holiday, or a day not over yet"],
+];
 
 export const MUSTER_TAIL = [
   "Total Leave",
@@ -36,15 +47,17 @@ export const MUSTER_TAIL = [
 ];
 
 /**
- * One day: 0 present, 1 / 0.5 unpaid leave or absence, CL / CO paid or comp
- * leave, "_" a working day outside employment, "" an off-day or a day not yet
- * over. `day` is a UTC-midnight date, as Prisma returns @db.Date.
+ * One day: 0 present at the office, WH worked from home, 1 / 0.5 unpaid leave
+ * or absence, L paid leave, CL comp off, "_" a working day outside
+ * employment, "" an off-day or a day not yet over. `day` is a UTC-midnight
+ * date, as Prisma returns @db.Date.
  */
 export function musterCell(p: MusterPerson, day: Date, offday: boolean, today: Date): MusterCell {
   if ((p.joinedDate && day < p.joinedDate) || (p.relievingDate && day > p.relievingDate)) {
     return offday ? "" : "_";
   }
-  const attended = p.attended.has(iso(day));
+  const worked = p.attended.get(iso(day));
+  const attended = worked !== undefined;
   // Off-day work is a plain present; an untouched weekend is not a leave day.
   if (offday && !attended) return "";
   const leave = p.leaves.find((l) => l.startDate <= day && day <= l.endDate);
@@ -53,7 +66,7 @@ export function musterCell(p: MusterPerson, day: Date, offday: boolean, today: D
     if (code) return leave.isHalfDay ? `0.5 ${code}` : code;
     return leave.isHalfDay ? 0.5 : 1;
   }
-  if (attended) return 0;
+  if (attended) return worked === "WFH" ? "WH" : 0;
   // Today may still get its punch; future days have nothing to say.
   return day >= today ? "" : 1;
 }
@@ -84,8 +97,9 @@ export function musterBlock(
       return musterCell(p, day, offday, today);
     });
     const total = cells.reduce<number>((n, c) => n + (typeof c === "number" ? c : 0), 0);
+    // The sheet's "Casual Leave" column holds comp off, "Earned Leave" paid leave.
     const casual = codeDays(cells, "CL");
-    const earned = codeDays(cells, "CO");
+    const earned = codeDays(cells, "L");
     return [i + 1, p.name, ...cells, total, casual || "", earned || "", "", total];
   });
   const label = `${MONTHS[month]}/${String(year % 100).padStart(2, "0")}`;

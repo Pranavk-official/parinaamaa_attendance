@@ -184,7 +184,11 @@ assert.equal(isRelieved(relieved, new Date("2026-10-28T18:31:00Z")), true); // 0
     name: "A",
     joinedDate: d("2026-06-03"),
     relievingDate: null,
-    attended: new Set(["2026-06-03", "2026-06-04", "2026-06-13"]),
+    attended: new Map([
+      ["2026-06-03", "WFO"],
+      ["2026-06-04", "WFH"],
+      ["2026-06-13", "OFFDAY_WORK"],
+    ]),
     leaves: [
       { type: "PAID", startDate: d("2026-06-05"), endDate: d("2026-06-05"), isHalfDay: false },
       { type: "REGULAR", startDate: d("2026-06-08"), endDate: d("2026-06-09"), isHalfDay: false },
@@ -194,7 +198,8 @@ assert.equal(isRelieved(relieved, new Date("2026-10-28T18:31:00Z")), true); // 0
   const cell = (day: string, offday = false) => musterCell(p, d(day), offday, today);
   assert.equal(cell("2026-06-02"), "_"); // before joining
   assert.equal(cell("2026-06-03"), 0); // present
-  assert.equal(cell("2026-06-05"), "CL"); // paid leave
+  assert.equal(cell("2026-06-04"), "WH"); // worked from home
+  assert.equal(cell("2026-06-05"), "L"); // paid leave
   assert.equal(cell("2026-06-06", true), ""); // weekend
   assert.equal(cell("2026-06-08"), 1); // unpaid leave
   assert.equal(cell("2026-06-10"), 0.5); // unpaid half day
@@ -208,9 +213,10 @@ assert.equal(isRelieved(relieved, new Date("2026-10-28T18:31:00Z")), true); // 0
   assert.equal(block[1][2 + 29], 30); // June has 30 days...
   assert.equal(block[1][2 + 30], ""); // ...so column 31 is blank
   const row = block[2];
-  // Total counts 8, 9, 10 (half), 11, 12, 15-19 as leave or absence; CL kept apart.
+  // Total counts 8, 9, 10 (half), 11, 12, 15-19 as leave or absence; L kept apart.
   assert.equal(row[33], 4.5 + 5);
-  assert.equal(row[34], 1);
+  assert.equal(row[34], ""); // no comp off (CL)
+  assert.equal(row[35], 1); // one paid leave (L)
 }
 
 console.log("fiscal checks passed");
