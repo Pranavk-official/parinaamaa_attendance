@@ -76,6 +76,9 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import { createUserAction, updateUserAction, deleteUserAction, resetUserPasswordAction, setBlockedAction } from "@/lib/server/actions/users";
 import { UsersImport } from "@/features/users/users-import";
+import { UserCalendar } from "@/features/users/user-calendar";
+import type { Holiday } from "@/features/shell/holiday-calendar";
+import type { DayMarks } from "@/lib/domain/day-marks";
 import { isLeaveExempt } from "@/lib/domain/leave-policy";
 import type { LeaveType, SalaryBasis } from "@/generated/prisma/client";
 
@@ -807,12 +810,18 @@ export function UsersPanel({
   users,
   roles,
   fiscalYear,
+  marks,
+  holidays,
+  today,
 }: {
   currentUserId: string;
   isSuperAdmin: boolean;
   users: UserRow[];
   roles: RoleRow[];
   fiscalYear: string;
+  marks: Record<string, DayMarks>;
+  holidays: Holiday[];
+  today: string;
 }) {
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
@@ -843,6 +852,7 @@ export function UsersPanel({
       <TabsList className="w-full">
         <TabsTrigger value="accounts">Accounts</TabsTrigger>
         <TabsTrigger value="salary-history">Salary History</TabsTrigger>
+        <TabsTrigger value="calendar">Calendar</TabsTrigger>
       </TabsList>
       <TabsContent value="accounts" className="flex flex-col gap-4">
         <Card>
@@ -1070,6 +1080,14 @@ export function UsersPanel({
             )}
           </CardContent>
         </Card>
+      </TabsContent>
+      <TabsContent value="calendar">
+        <UserCalendar
+          people={visible.filter((u) => !isLeaveExempt(u))}
+          marks={marks}
+          holidays={holidays}
+          today={today}
+        />
       </TabsContent>
     </Tabs>
   );

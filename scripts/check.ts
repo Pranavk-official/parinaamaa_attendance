@@ -13,6 +13,7 @@ import {
 } from "../src/lib/domain/fiscal";
 import { compensatoryEarned, isRelieved, leftEarly, resolveLeaveType } from "../src/lib/domain/leave-policy";
 import { monthRange, periodRange } from "../src/lib/domain/export-payroll";
+import { musterBlock, musterCell, type MusterPerson } from "../src/lib/domain/muster";
 import {
   leaveMailBody,
   leaveMailSubject,
@@ -174,5 +175,42 @@ const relieved = new Date(Date.UTC(2026, 9, 28));
 assert.equal(isRelieved(null), false);
 assert.equal(isRelieved(relieved, new Date("2026-10-28T18:00:00Z")), false); // 23:30 IST, same day
 assert.equal(isRelieved(relieved, new Date("2026-10-28T18:31:00Z")), true); // 00:01 IST next day
+
+// Muster roll: same marks as the office's paper sheet.
+{
+  const d = (s: string) => new Date(`${s}T00:00:00Z`);
+  const today = d("2026-06-20");
+  const p: MusterPerson = {
+    name: "A",
+    joinedDate: d("2026-06-03"),
+    relievingDate: null,
+    attended: new Set(["2026-06-03", "2026-06-04", "2026-06-13"]),
+    leaves: [
+      { type: "PAID", startDate: d("2026-06-05"), endDate: d("2026-06-05"), isHalfDay: false },
+      { type: "REGULAR", startDate: d("2026-06-08"), endDate: d("2026-06-09"), isHalfDay: false },
+      { type: "REGULAR", startDate: d("2026-06-10"), endDate: d("2026-06-10"), isHalfDay: true },
+    ],
+  };
+  const cell = (day: string, offday = false) => musterCell(p, d(day), offday, today);
+  assert.equal(cell("2026-06-02"), "_"); // before joining
+  assert.equal(cell("2026-06-03"), 0); // present
+  assert.equal(cell("2026-06-05"), "CL"); // paid leave
+  assert.equal(cell("2026-06-06", true), ""); // weekend
+  assert.equal(cell("2026-06-08"), 1); // unpaid leave
+  assert.equal(cell("2026-06-10"), 0.5); // unpaid half day
+  assert.equal(cell("2026-06-11"), 1); // absent, no leave
+  assert.equal(cell("2026-06-13", true), 0); // off-day worked
+  assert.equal(cell("2026-06-20"), ""); // today, not punched yet
+  assert.equal(cell("2026-06-22"), ""); // future
+
+  const block = musterBlock(2026, 5, [p], new Set(), today);
+  assert.equal(block[0][4], "Jun/26");
+  assert.equal(block[1][2 + 29], 30); // June has 30 days...
+  assert.equal(block[1][2 + 30], ""); // ...so column 31 is blank
+  const row = block[2];
+  // Total counts 8, 9, 10 (half), 11, 12, 15-19 as leave or absence; CL kept apart.
+  assert.equal(row[33], 4.5 + 5);
+  assert.equal(row[34], 1);
+}
 
 console.log("fiscal checks passed");

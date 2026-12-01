@@ -3,9 +3,10 @@
 export { monthRange, periodRange } from "@/lib/domain/fiscal";
 import { periodRange, type PayrollPeriod } from "@/lib/domain/fiscal";
 import { prisma } from "@/lib/db/prisma";
-import { countDays, unpaidDeduction } from "@/lib/domain/fiscal";
+import { countDays, fiscalYear, fiscalYearRange, toDateOnly, unpaidDeduction } from "@/lib/domain/fiscal";
 import { EMPLOYEE_WHERE, activeUserWhere, isUnpaidLeave } from "@/lib/domain/leave-policy";
-import { getPayrollDay } from "@/lib/domain/settings";
+import { getFiscalStart, getPayrollDay } from "@/lib/domain/settings";
+import { musterBlock, type MusterCell, type MusterPerson } from "@/lib/domain/muster";
 
 export type PayrollRow = {
   name: string;
@@ -201,5 +202,80 @@ export async function payrollToXLSX(rows: PayrollRow[]): Promise<ArrayBuffer> {
   const ws = XLSX.utils.aoa_to_sheet([HEADERS, ...rows.map(cells)]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Payroll");
+  return XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+}
+/**
+ * Muster roll for the fiscal year holding `monthKey` ("YYYY-MM", default this
+ * month): one block per calendar month from the year's first month through
+ * that one, like the office's own sheet.
+ */
+export async function collectMuster(monthKey?: string) {
+  const fyStart = await getFiscalStart();
+  const today = toDateOnly(new Date());
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey ?? "");
+  const last = m
+    ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1))
+    : new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+  const fy = fiscalYear(last, fyStart);
+  const { start } = fiscalYearRange(fy, fyStart);
+  const first = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1));
+  const endExclusive = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 1));
+
+  const [users, attendances, leaves, holidays] = await Promise.all([
+    prisma.user.findMany({
+      where: {
+        AND: [
+          EMPLOYEE_WHERE,
+          activeUserWhere(first),
+          { OR: [{ joinedDate: null }, { joinedDate: { lt: endExclusive } }] },
+        ],
+      },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, joinedDate: true, relievingDate: true },
+    }),
+    prisma.attendance.findMany({
+      where: { date: { gte: first, lt: endExclusive } },
+      select: { userId: true, date: true },
+    }),
+    prisma.leaveRequest.findMany({
+      where: { status: "APPROVED", startDate: { lt: endExclusive }, endDate: { gte: first } },
+      select: { userId: true, type: true, startDate: true, endDate: true, isHalfDay: true },
+    }),
+    prisma.companyHoliday.findMany({
+      where: { date: { gte: first, lt: endExclusive } },
+      select: { date: true },
+    }),
+  ]);
+
+  const people = new Map<string, MusterPerson>(
+    users.map((u) => [
+      u.id,
+      { name: u.name, joinedDate: u.joinedDate, relievingDate: u.relievingDate, attended: new Set(), leaves: [] },
+    ])
+  );
+  for (const a of attendances) people.get(a.userId)?.attended.add(a.date.toISOString().slice(0, 10));
+  for (const l of leaves) people.get(l.userId)?.leaves.push(l);
+  const offdays = new Set(holidays.map((h) => h.date.toISOString().slice(0, 10)));
+
+  const rows: MusterCell[][] = [];
+  for (let d = first; d < endExclusive; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
+    const monthEnd = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
+    // A month lists whoever was on the books for any of it.
+    const onBooks = [...people.values()].filter(
+      (p) => (!p.joinedDate || p.joinedDate <= monthEnd) && (!p.relievingDate || p.relievingDate >= d)
+    );
+    if (rows.length) rows.push([]);
+    rows.push(...musterBlock(d.getUTCFullYear(), d.getUTCMonth(), onBooks, offdays, today));
+  }
+  return { label: fy, rows };
+}
+
+export async function musterToXLSX(label: string, rows: MusterCell[][]): Promise<ArrayBuffer> {
+  const XLSX = await import("xlsx");
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  // Name column wide enough to read; day columns narrow, as on the original.
+  ws["!cols"] = [{ wch: 4 }, { wch: 20 }, ...Array.from({ length: 31 }, () => ({ wch: 4 }))];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, `Muster roll ${label}`);
   return XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
 }

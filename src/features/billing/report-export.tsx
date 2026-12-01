@@ -224,6 +224,15 @@ export function ReportExport({ preset, month, from, to }: { preset?: string; mon
           <FileDown />
           CSV
         </Button>
+        {/* The whole fiscal year up to the picked month, one block per month. */}
+        <Button
+          variant="outline"
+          render={<a href={`/api/export/muster?month=${month ?? (from ? from.slice(0, 7) : monthKey(new Date()))}`} />}
+          className="flex-1 sm:flex-none"
+        >
+          <FileSpreadsheet />
+          Muster roll
+        </Button>
       </ButtonGroup>
     </div>
   );
