@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth/auth";
 import { isRelieved } from "@/lib/domain/leave-policy";
 import type { User } from "@/generated/prisma/client";
@@ -59,6 +60,8 @@ export function hasPermission(
   return user.role.permissions.includes("*") || user.role.permissions.includes(requiredPermission);
 }
 
+// Back to the dashboard rather than a 500: a typed-in admin URL is not a crash.
+// Pages and server actions only; redirect() throws, so nothing after it runs.
 export function requirePermission(user: CurrentUser, permission: string) {
-  if (!hasPermission(user, permission)) throw new Error("Forbidden");
+  if (!hasPermission(user, permission)) redirect("/");
 }

@@ -50,8 +50,10 @@ assert.equal(resolveLeaveType("REGULAR", 3, 1), "PAID");
 assert.equal(resolveLeaveType("PAID", 0.5, 1), "REGULAR");
 // A half day fits in half a day of balance.
 assert.equal(resolveLeaveType("PAID", 0.5, 0.5), "PAID");
-// Compensatory is earned separately and never converts.
-assert.equal(resolveLeaveType("COMPENSATORY", 0, 1), "COMPENSATORY");
+// Comp off spends comp days first, then falls back to paid, then unpaid.
+assert.equal(resolveLeaveType("COMPENSATORY", 0, 1, 1), "COMPENSATORY");
+assert.equal(resolveLeaveType("COMPENSATORY", 2, 1, 0), "PAID");
+assert.equal(resolveLeaveType("COMPENSATORY", 0, 1, 0.5), "REGULAR");
 
 // The mail draft fills in what the form knows and brackets what it does not.
 const mail = {

@@ -64,10 +64,10 @@ is resolved by `periodRange(payrollDay, period)`, and the same shape flows from 
 `/reports` search params → `collectPayrollRows()` → `/api/export/payroll` (and the ofelia
 cron POST to `/api/cron/export-payroll`). Changing the filter means changing all three.
 
-**Leave type is resolved, not chosen.** Whatever the employee picks, `resolveLeaveType()`
-records it as `PAID` while the balance lasts and unpaid `REGULAR` after — checked at
-submission and again when the balance is actually spent at approval. Half days are always
-0.5 and single-date.
+**Leave type is resolved, not chosen.** The form offers only Paid and Comp off;
+`resolveLeaveType()` spends comp days first (if asked), then paid, and records unpaid
+`REGULAR` once both run out — checked at submission and again when the balance is actually
+spent at approval. Half days are always 0.5 and single-date.
 
 **Mail is composed, never sent.** `leave-mail.ts` builds a Gmail compose URL that opens in
 the sender's own browser; the app has no SMTP path.

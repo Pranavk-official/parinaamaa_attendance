@@ -62,7 +62,11 @@ const schema = z
 
 type FormValues = z.infer<typeof schema>;
 
-const LEAVE_TYPES: LeaveType[] = ["REGULAR", "PAID", "COMPENSATORY"];
+// No "unpaid" choice: leave turns unpaid on its own once the balances run out.
+const LEAVE_TYPES = [
+  { value: "PAID", label: "Paid leave" },
+  { value: "COMPENSATORY", label: "Comp off" },
+] as const;
 
 // Base UI's Select.Value prints the raw value, so the root needs the labels.
 const SESSIONS = [
@@ -88,7 +92,7 @@ export function LeaveForm({
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { type: "REGULAR", isHalfDay: false, halfDaySession: null, reason: "" },
+    defaultValues: { type: "PAID", isHalfDay: false, halfDaySession: null, reason: "" },
   });
 
   const [range, setRange] = useState<{ from?: Date; to?: Date }>({});
@@ -117,8 +121,8 @@ export function LeaveForm({
           settled === values.type
             ? "Leave request submitted"
             : settled === "PAID"
-              ? "You had paid days left — submitted as paid leave."
-              : "Paid balance is used up — submitted as unpaid regular leave."
+              ? "No comp off left — submitted as paid leave."
+              : "No leave balance left — submitted as unpaid leave."
         );
         if (sendMail && "composeUrl" in res && res.composeUrl) {
           openCompose(res.composeUrl);
@@ -209,14 +213,15 @@ export function LeaveForm({
               <Select
                 value={leaveType}
                 onValueChange={(v) => v && setValue("type", v as LeaveType)}
+                items={LEAVE_TYPES}
               >
                 <SelectTrigger className="w-full">
                   <SelectValue placeholder="Select type" />
                 </SelectTrigger>
                 <SelectContent>
                   {LEAVE_TYPES.map((t) => (
-                    <SelectItem key={t} value={t}>
-                      {t.replaceAll("_", " ")}
+                    <SelectItem key={t.value} value={t.value}>
+                      {t.label}
                     </SelectItem>
                   ))}
                 </SelectContent>

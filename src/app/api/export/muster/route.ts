@@ -9,8 +9,8 @@ export async function GET(request: Request) {
   }
 
   const month = new URL(request.url).searchParams.get("month") ?? undefined;
-  const { label, rows } = await collectMuster(month);
-  return new Response(await musterToXLSX(label, rows), {
+  const { label, blocks } = await collectMuster(month);
+  return new Response(await musterToXLSX(label, blocks), {
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "Content-Disposition": `attachment; filename="muster-roll-${label}.xlsx"`,

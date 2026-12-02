@@ -257,24 +257,100 @@ export async function collectMuster(monthKey?: string) {
   for (const l of leaves) people.get(l.userId)?.leaves.push(l);
   const offdays = new Set(holidays.map((h) => h.date.toISOString().slice(0, 10)));
 
-  const rows: MusterCell[][] = [];
+  const blocks: { year: number; month: number; rows: MusterCell[][] }[] = [];
   for (let d = first; d < endExclusive; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
     const monthEnd = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
     // A month lists whoever was on the books for any of it.
     const onBooks = [...people.values()].filter(
       (p) => (!p.joinedDate || p.joinedDate <= monthEnd) && (!p.relievingDate || p.relievingDate >= d)
     );
-    if (rows.length) rows.push([]);
-    rows.push(...musterBlock(d.getUTCFullYear(), d.getUTCMonth(), onBooks, offdays, today));
+    const [year, month] = [d.getUTCFullYear(), d.getUTCMonth()];
+    blocks.push({ year, month, rows: musterBlock(year, month, onBooks, offdays, today) });
   }
-  return { label: fy, rows };
+  return { label: fy, blocks };
 }
 
-export async function musterToXLSX(label: string, rows: MusterCell[][]): Promise<ArrayBuffer> {
-  const XLSX = await import("xlsx");
+const thin = { style: "thin", color: { rgb: "D0D5DD" } };
+const BORDER = { top: thin, bottom: thin, left: thin, right: thin };
+const CENTER = { horizontal: "center", vertical: "center", wrapText: true };
+// Text colour per mark, so a glance down a column finds the leave days.
+const MARK_COLOR: Record<string, string> = {
+  "1": "B91C1C",
+  "0.5": "B91C1C",
+  L: "1D4ED8",
+  CL: "7E22CE",
+  WH: "15803D",
+  _: "9CA3AF",
+};
+const DAY_COL = 2; // A = NO, B = name, then days 1-31
+
+export async function musterToXLSX(
+  label: string,
+  blocks: { year: number; month: number; rows: MusterCell[][] }[]
+): Promise<ArrayBuffer> {
+  // The community xlsx build drops cell styles on write; this fork keeps them.
+  const XLSX = await import("xlsx-js-style");
+  const rows = blocks.flatMap((b, i) => (i ? [[], ...b.rows] : b.rows));
   const ws = XLSX.utils.aoa_to_sheet(rows);
-  // Name column wide enough to read; day columns narrow, as on the original.
-  ws["!cols"] = [{ wch: 4 }, { wch: 20 }, ...Array.from({ length: 31 }, () => ({ wch: 4 }))];
+  const width = rows[1].length;
+  const merges: { s: { r: number; c: number }; e: { r: number; c: number } }[] = [];
+  const heights: { hpt?: number }[] = [];
+
+  let r = 0;
+  for (const b of blocks) {
+    const weekend = new Set(
+      Array.from({ length: 31 }, (_, d) => d).filter((d) => {
+        const day = new Date(Date.UTC(b.year, b.month, d + 1));
+        return day.getUTCMonth() === b.month && (day.getUTCDay() === 0 || day.getUTCDay() === 6);
+      })
+    );
+    b.rows.forEach((row, i) => {
+      const at = r + i;
+      for (let c = 0; c < width; c++) {
+        const ref = XLSX.utils.encode_cell({ r: at, c });
+        const cell = (ws[ref] ??= { t: "s", v: "" });
+        if (i === 0) {
+          // Month banner across the whole block.
+          cell.s = { font: { bold: true, sz: 12, color: { rgb: "FFFFFF" } }, fill: { fgColor: { rgb: "1E3A8A" } }, alignment: { horizontal: "left", vertical: "center" } };
+          continue;
+        }
+        const header = i === 1;
+        const isDay = c >= DAY_COL && c < DAY_COL + 31;
+        const off = isDay && weekend.has(c - DAY_COL);
+        const mark = String(cell.v).replace(/^0\.5 /, "");
+        cell.s = {
+          border: BORDER,
+          alignment: c === 1 ? { horizontal: "left", vertical: "center" } : CENTER,
+          font: {
+            bold: header || c >= DAY_COL + 31,
+            color: { rgb: header ? "111827" : MARK_COLOR[mark] ?? "111827" },
+          },
+          ...(header || off
+            ? { fill: { fgColor: { rgb: off ? (header ? "FCD34D" : "FEF3C7") : "E5E7EB" } } }
+            : {}),
+        };
+      }
+      heights[at] = { hpt: i === 0 ? 22 : i === 1 ? 48 : 18 };
+    });
+    merges.push({ s: { r, c: 0 }, e: { r, c: width - 1 } });
+    // Banner text lives in column E on the source sheet; the merge starts at A.
+    ws[XLSX.utils.encode_cell({ r, c: 0 })].v = b.rows[0][4];
+    ws[XLSX.utils.encode_cell({ r, c: 4 })].v = "";
+    r += b.rows.length + 1;
+  }
+
+  ws["!merges"] = merges;
+  ws["!rows"] = heights;
+  ws["!cols"] = [
+    { wch: 5 },
+    { wch: 22 },
+    ...Array.from({ length: 31 }, () => ({ wch: 5.5 })),
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 24 },
+  ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, `Muster roll ${label}`);
   return XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;

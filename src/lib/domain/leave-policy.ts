@@ -49,16 +49,16 @@ export function isUnpaidLeave(type: string): boolean {
   return type === "REGULAR";
 }
 
-// Paid and regular leave are one request seen through the paid balance: it is
-// paid while enough paid days remain, and unpaid regular leave once they run
-// out. Picking REGULAR by hand does not hold paid days back. Compensatory is
-// earned separately and never converts.
+// Leave is resolved against the balances, never taken on trust: comp off while
+// comp days cover it, then paid while paid days do, and unpaid regular leave
+// once both are out. Nobody picks "unpaid"; it is what an empty balance means.
 export function resolveLeaveType(
   requested: string,
   paidRemaining: number,
-  requestedDays: number
+  requestedDays: number,
+  compRemaining = 0
 ): "PAID" | "REGULAR" | "COMPENSATORY" {
-  if (requested === "COMPENSATORY") return "COMPENSATORY";
+  if (requested === "COMPENSATORY" && compRemaining >= requestedDays) return "COMPENSATORY";
   return paidRemaining >= requestedDays ? "PAID" : "REGULAR";
 }
 

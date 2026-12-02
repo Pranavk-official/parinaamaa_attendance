@@ -65,17 +65,21 @@ export async function submitLeaveAction(input: LeaveFormInput) {
     return { error: "Choose morning or afternoon for a half day." };
   }
 
-  // The paid balance decides whether this is paid or unpaid, whichever the
-  // employee picked. Half days draw 0.5 from that same balance.
-  const paidBalance =
-    input.type === "COMPENSATORY"
-      ? null
-      : await prisma.leaveBalance.findUnique({
-          where: {
-            userId_fiscalYear_leaveType: { userId: user.id, fiscalYear: fy, leaveType: "PAID" },
-          },
-        });
-  const type = resolveLeaveType(input.type, remainingDays(paidBalance, fyStart, user.joinedDate), requested);
+  // The balances decide the type, whichever the employee picked: comp off,
+  // then paid, then unpaid. Half days draw 0.5.
+  const [paidBalance, compBalance] = await Promise.all(
+    (["PAID", "COMPENSATORY"] as const).map((leaveType) =>
+      prisma.leaveBalance.findUnique({
+        where: { userId_fiscalYear_leaveType: { userId: user.id, fiscalYear: fy, leaveType } },
+      })
+    )
+  );
+  const type = resolveLeaveType(
+    input.type,
+    remainingDays(paidBalance, fyStart, user.joinedDate),
+    requested,
+    remainingDays(compBalance)
+  );
 
   await prisma.leaveRequest.create({
     data: {
@@ -136,19 +140,21 @@ export async function approveLeaveAction(id: string) {
     const fy = fiscalYear(request.startDate, start);
     // The balance is spent here, so re-decide against it: the paid days left at
     // approval time are the ones that matter, not the ones left at submission.
-    const paidBalance =
-      request.type === "COMPENSATORY"
-        ? null
-        : await tx.leaveBalance.findUnique({
-            where: {
-              userId_fiscalYear_leaveType: {
-                userId: request.userId,
-                fiscalYear: fy,
-                leaveType: "PAID",
-              },
-            },
-          });
-    const type = resolveLeaveType(request.type, remainingDays(paidBalance, start, request.user.joinedDate), requested);
+    const [paidBalance, compBalance] = await Promise.all(
+      (["PAID", "COMPENSATORY"] as const).map((leaveType) =>
+        tx.leaveBalance.findUnique({
+          where: {
+            userId_fiscalYear_leaveType: { userId: request.userId, fiscalYear: fy, leaveType },
+          },
+        })
+      )
+    );
+    const type = resolveLeaveType(
+      request.type,
+      remainingDays(paidBalance, start, request.user.joinedDate),
+      requested,
+      remainingDays(compBalance)
+    );
 
     await tx.leaveBalance.upsert({
       where: {
@@ -179,8 +185,8 @@ export async function approveLeaveAction(id: string) {
         ...(type === request.type
           ? []
           : type === "REGULAR"
-            ? ["Note: your paid balance was exhausted, so this is unpaid regular leave."]
-            : ["Note: you had paid days left, so this was taken as paid leave."]),
+            ? ["Note: no leave balance was left, so this is unpaid leave."]
+            : ["Note: no comp off was left, so this was taken as paid leave."]),
         "",
         "Kind regards,",
         LEAVE_MAIL.managerName,
