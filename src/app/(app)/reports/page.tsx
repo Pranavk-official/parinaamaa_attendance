@@ -73,7 +73,8 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
         <CardContent>
           <ReportExport
             preset={typeof preset === "string" ? preset : undefined}
-            month={typeof month === "string" ? month : undefined}
+            // The month actually shown, so the picker cannot disagree with the table.
+            month={/^\d{4}-\d{2}$/.test(label) ? label : undefined}
             from={typeof from === "string" ? from : undefined}
             to={typeof to === "string" ? to : undefined}
           />
@@ -97,7 +98,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
           <CardDescription>
             {rows.length} employee{rows.length === 1 ? "" : "s"}. Admins are excluded —
             they record no attendance and draw no leave, as are blocked and
-            relieved staff.
+            relieved staff. Working days with no punch and no approved leave are deducted as unpaid.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -122,8 +123,8 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
                   <TableHead className="text-right">Present</TableHead>
                   <TableHead className="text-right">Hours</TableHead>
                   <TableHead className="text-right">Offday</TableHead>
-                  <TableHead className="text-right">Leave</TableHead>
-                  <TableHead className="text-right">Unpaid</TableHead>
+                  <TableHead className="text-right">Total leave</TableHead>
+                  <TableHead className="text-right">Unpaid / absent</TableHead>
                   <TableHead className="text-right">Gross</TableHead>
                   <TableHead className="text-right">Deduction</TableHead>
                   <TableHead className="text-right">Net payable</TableHead>
@@ -141,7 +142,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
                     <TableCell data-label="Present" className="text-right tabular-nums">{r.presentDays}</TableCell>
                     <TableCell data-label="Hours" className="text-right tabular-nums">{r.totalHours}</TableCell>
                     <TableCell data-label="Offday" className="text-right tabular-nums">{r.offdayWorkDays}</TableCell>
-                    <TableCell data-label="Leave" className="text-right tabular-nums">{r.approvedLeaves}</TableCell>
+                    <TableCell data-label="Total leave" className="text-right tabular-nums">{r.totalLeaves}</TableCell>
                     <TableCell data-label="Unpaid" className="text-right tabular-nums">
                       {r.unpaidLeaveDays || "—"}
                     </TableCell>

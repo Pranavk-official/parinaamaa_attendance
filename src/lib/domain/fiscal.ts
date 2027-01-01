@@ -53,18 +53,6 @@ export function countDays(start: Date, end: Date, isHalfDay: boolean): number {
   return (isHalfDay ? 0.5 : 1) * Math.max(days, 1);
 }
 
-/** Days of a leave that fall inside [from, endExclusive), so a leave crossing a month end is split, not counted twice. */
-export function countDaysWithin(
-  l: { startDate: Date; endDate: Date; isHalfDay: boolean },
-  from: Date,
-  endExclusive: Date
-): number {
-  const start = l.startDate > from ? l.startDate : from;
-  const last = new Date(endExclusive.getTime() - 86_400_000);
-  const end = l.endDate < last ? l.endDate : last;
-  return end < start ? 0 : countDays(start, end, l.isHalfDay);
-}
-
 // The office runs on IST whatever the server clock says. Shifting by the fixed
 // +05:30 offset (India has no DST) and reading UTC fields gives IST wall time.
 export const IST_OFFSET_MS = 330 * 60_000;
@@ -160,6 +148,12 @@ export function remainingDays(
   return b.perMonth > 0
     ? b.perMonth * monthsAccrued(now, start, joinedDate) - b.used
     : b.allocated - b.used;
+}
+
+/** Days in the payroll month that opens on `start`, whatever the period's own length. */
+export function payrollMonthDays(start: Date): number {
+  const next = Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate());
+  return Math.round((next - start.getTime()) / 86_400_000);
 }
 
 // Loss of pay follows the common monthly-gross / days-in-month convention.

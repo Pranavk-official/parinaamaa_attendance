@@ -3,10 +3,10 @@
 export { monthRange, periodRange } from "@/lib/domain/fiscal";
 import { periodRange, type PayrollPeriod } from "@/lib/domain/fiscal";
 import { prisma } from "@/lib/db/prisma";
-import { countDaysWithin, fiscalYear, fiscalYearRange, toDateOnly, unpaidDeduction } from "@/lib/domain/fiscal";
-import { EMPLOYEE_WHERE, activeUserWhere, isUnpaidLeave } from "@/lib/domain/leave-policy";
+import { fiscalYear, fiscalYearRange, payrollMonthDays, toDateOnly, unpaidDeduction } from "@/lib/domain/fiscal";
+import { EMPLOYEE_WHERE, activeUserWhere } from "@/lib/domain/leave-policy";
 import { getFiscalStart, getPayrollDay } from "@/lib/domain/settings";
-import { MUSTER_TAIL, musterBlock, type MusterCell, type MusterPerson } from "@/lib/domain/muster";
+import { MUSTER_TAIL, musterBlock, periodLeave, type MusterCell, type MusterPerson } from "@/lib/domain/muster";
 
 export type PayrollRow = {
   name: string;
@@ -16,8 +16,9 @@ export type PayrollRow = {
   presentDays: number;
   totalHours: number;
   offdayWorkDays: number;
-  approvedLeaves: number;
-  // REGULAR leave is unpaid, so payroll deducts these days from salary.
+  // Paid leave + unpaid leave + absence, the salary sheet's "Total Leaves".
+  totalLeaves: number;
+  // Unpaid leave plus absence, as the muster marks them; deducted from salary.
   unpaidLeaveDays: number;
   monthlyGross: number | null;
   unpaidDeduction: number | null;
@@ -33,7 +34,7 @@ const HEADERS = [
   "present_days",
   "total_hours",
   "offday_work_days",
-  "approved_leaves",
+  "total_leaves",
   "unpaid_leave_days",
   "monthly_gross",
   "unpaid_deduction",
@@ -51,7 +52,7 @@ function cells(r: PayrollRow) {
     r.presentDays,
     r.totalHours,
     r.offdayWorkDays,
-    r.approvedLeaves,
+    r.totalLeaves,
     r.unpaidLeaveDays,
     r.monthlyGross ?? "",
     r.unpaidDeduction ?? "",
@@ -72,7 +73,7 @@ function csvCell(v: string | number): string {
 export async function collectPayrollRows(period?: PayrollPeriod) {
   const { start, endExclusive, label } = periodRange(await getPayrollDay(), period);
 
-  const [users, attendances, leaveRequests] = await Promise.all([
+  const [users, attendances, leaveRequests, holidays] = await Promise.all([
     prisma.user.findMany({
       // Admins and super admins draw no attendance and no leave, so they are
       // not payroll rows. Blocked staff are out entirely; staff relieved
@@ -98,7 +99,13 @@ export async function collectPayrollRows(period?: PayrollPeriod) {
     prisma.leaveRequest.findMany({
       where: { status: "APPROVED", startDate: { lt: endExclusive }, endDate: { gte: start } },
     }),
+    prisma.companyHoliday.findMany({
+      where: { date: { gte: start, lt: endExclusive } },
+      select: { date: true },
+    }),
   ]);
+  const offdays = new Set(holidays.map((h) => h.date.toISOString().slice(0, 10)));
+  const today = toDateOnly(new Date());
 
   // Salary changes mid-history, so each row is valued at the latest record
   // before the period starts — not at today's salary.
@@ -123,8 +130,8 @@ export async function collectPayrollRows(period?: PayrollPeriod) {
     leavesByUser.set(l.userId, list);
   }
 
-  // Whole period length in days, half-open: [start, endExclusive).
-  const daysInMonth = Math.round((endExclusive.getTime() - start.getTime()) / 86_400_000);
+  // Salary is per month, so a day or a week is paid as its share of one.
+  const daysInMonth = payrollMonthDays(start);
   const day = 86_400_000;
   const rows: PayrollRow[] = users.flatMap((u) => {
     const att = attendanceByUser.get(u.id) ?? [];
@@ -136,10 +143,19 @@ export async function collectPayrollRows(period?: PayrollPeriod) {
     if (att.length === 0 && leaves.length === 0) {
       if (u.joinedDate && new Date(u.joinedDate) > start) return [];
     }
-    const unpaidLeaveDays = leaves.reduce(
-      (acc, l) =>
-        acc + (isUnpaidLeave(l.type) ? countDaysWithin(l, start, endExclusive) : 0),
-      0
+    const { total: totalLeaves, unpaid: unpaidLeaveDays } = periodLeave(
+      {
+        name: u.name,
+        joinedDate: u.joinedDate,
+        relievingDate: u.relievingDate,
+        attended: new Map(att.map((a) => [a.date.toISOString().slice(0, 10), a.type])),
+        leaves,
+        paid: null,
+      },
+      start,
+      endExclusive,
+      offdays,
+      today
     );
     const h = payAt.get(u.id);
     const salary = h ? h.salary : u.salary;
@@ -150,14 +166,12 @@ export async function collectPayrollRows(period?: PayrollPeriod) {
       ? Math.min(endExclusive.getTime(), new Date(u.relievingDate).getTime() + day)
       : endExclusive.getTime();
     const employedFactor = Math.max(0, employedTo - employedFrom) / day / daysInMonth;
-    const monthlyGross =
-      salary === null
-        ? null
-        : (Number(salary) / (basis === "ANNUAL" ? 12 : 1)) * employedFactor;
+    const monthlySalary = salary === null ? null : Number(salary) / (basis === "ANNUAL" ? 12 : 1);
+    const monthlyGross = monthlySalary === null ? null : monthlySalary * employedFactor;
     const deduction =
-      monthlyGross === null
+      monthlySalary === null
         ? null
-        : unpaidDeduction(monthlyGross, unpaidLeaveDays, daysInMonth);
+        : unpaidDeduction(monthlySalary, unpaidLeaveDays, daysInMonth);
     const totalHours = att.reduce(
       (acc, a) => acc + (a.punchOut ? hoursBetween(a.punchIn, a.punchOut) : 0),
       0
@@ -170,10 +184,7 @@ export async function collectPayrollRows(period?: PayrollPeriod) {
       presentDays: att.length,
       totalHours: Math.round(totalHours * 100) / 100,
       offdayWorkDays: att.filter((a) => a.type === "OFFDAY_WORK").length,
-      approvedLeaves: leaves.reduce(
-        (acc, l) => acc + countDaysWithin(l, start, endExclusive),
-        0
-      ),
+      totalLeaves,
       unpaidLeaveDays,
       monthlyGross: monthlyGross === null ? null : Math.round(monthlyGross * 100) / 100,
       unpaidDeduction: deduction,

@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import {
   fiscalYear,
   fiscalYearRange,
+  payrollMonthDays,
   countDays,
-  countDaysWithin,
   monthsAccrued,
   monthsElapsedInFiscalYear,
   remainingDays,
@@ -15,7 +15,7 @@ import {
 } from "../src/lib/domain/fiscal";
 import { compensatoryEarned, isRelieved, leftEarly, resolveLeaveType } from "../src/lib/domain/leave-policy";
 import { monthRange, periodRange } from "../src/lib/domain/export-payroll";
-import { musterBlock, musterCell, paidBalanceAt, type MusterPerson } from "../src/lib/domain/muster";
+import { musterBlock, musterCell, paidBalanceAt, periodLeave, type MusterPerson } from "../src/lib/domain/muster";
 import {
   leaveMailBody,
   leaveMailSubject,
@@ -40,15 +40,6 @@ assert.equal(countDays(new Date(2026, 8, 7), new Date(2026, 8, 9), false), 3);
 const d = new Date(2026, 8, 7);
 assert.equal(countDays(d, d, true), 0.5);
 
-// A leave crossing a month end splits between the two payroll months.
-{
-  const l = { startDate: new Date("2026-06-29T00:00:00Z"), endDate: new Date("2026-07-02T00:00:00Z"), isHalfDay: false };
-  const [june, july, aug] = ["2026-06", "2026-07", "2026-08"].map((m) => monthRange(1, m));
-  assert.equal(countDaysWithin(l, june.start, june.endExclusive), 2);
-  assert.equal(countDaysWithin(l, july.start, july.endExclusive), 2);
-  assert.equal(countDaysWithin(l, aug.start, aug.endExclusive), 0);
-}
-
 // Annual lump: remaining is allocated minus used.
 assert.equal(remainingDays({ allocated: 5, perMonth: 0, used: 1.5 }), 3.5);
 // Monthly accrual grows with the fiscal year.
@@ -57,6 +48,10 @@ assert.equal(remainingDays({ allocated: 0, perMonth: 1, used: 0 }), monthsElapse
 assert.equal(remainingDays(null), 0);
 // Loss of pay: a 90,000 monthly gross, half a day unpaid, 31-day month.
 assert.equal(unpaidDeduction(90000, 0.5, 31), 1451.61);
+
+// A day's pay is a share of the payroll month, however short the period is.
+assert.equal(payrollMonthDays(new Date("2026-12-07T00:00:00Z")), 31);
+assert.equal(payrollMonthDays(new Date("2026-02-07T00:00:00Z")), 28);
 
 // Paid days left, so a regular request is taken as paid leave.
 assert.equal(resolveLeaveType("REGULAR", 3, 1), "PAID");
@@ -234,6 +229,10 @@ assert.equal(isRelieved(relieved, new Date("2026-10-28T18:31:00Z")), true); // 0
   // Paid: the 5th. Unpaid: 8, 9, 10 (half), 11, 12, 15-19. Total adds the two.
   // Balance: 2 a month for the 10 months from joining to 31 March, one taken.
   assert.deepEqual(block[2].slice(33), [1, 9.5, 10.5, 0, "19 / 20"]);
+  // Payroll deducts the same days the muster marks, and only inside its period.
+  assert.deepEqual(periodLeave(p, d("2026-06-01"), d("2026-07-01"), new Set(), today), { total: 10.5, unpaid: 9.5 });
+  assert.equal(periodLeave(p, d("2026-06-08"), d("2026-06-10"), new Set(), today).unpaid, 2);
+  assert.equal(periodLeave(p, d("2026-06-08"), d("2026-06-10"), new Set(["2026-06-09"]), today).unpaid, 1); // holiday
   // The next month carries on from that balance.
   p.leaves.push({ type: "PAID", startDate: d("2026-07-10"), endDate: d("2026-07-10"), isHalfDay: true });
   assert.equal(paidBalanceAt(p, d("2026-07-31"), fy, april), "18.5 / 20");

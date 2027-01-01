@@ -77,8 +77,35 @@ export function musterCell(p: MusterPerson, day: Date, offday: boolean, today: D
   return day >= today ? "" : 1;
 }
 
+const isOffday = (day: Date, holidays: Set<string>) =>
+  day.getUTCDay() === 0 || day.getUTCDay() === 6 || holidays.has(iso(day));
+
+const unpaidIn = (cells: MusterCell[]) =>
+  cells.reduce<number>((n, c) => n + (typeof c === "number" ? c : 0), 0);
+
 const codeDays = (cells: MusterCell[], code: string) =>
   cells.reduce<number>((n, c) => n + (c === code ? 1 : c === `0.5 ${code}` ? 0.5 : 0), 0);
+
+/**
+ * Leave in [from, endExclusive), counted off the same marks as the muster so
+ * payroll cannot disagree with it. Total is paid + unpaid; unpaid is what gets
+ * deducted, and includes absence.
+ */
+export function periodLeave(
+  p: MusterPerson,
+  from: Date,
+  endExclusive: Date,
+  holidays: Set<string>,
+  today: Date
+): { total: number; unpaid: number } {
+  const cells: MusterCell[] = [];
+  for (let t = from.getTime(); t < endExclusive.getTime(); t += 86_400_000) {
+    const day = new Date(t);
+    cells.push(musterCell(p, day, isOffday(day, holidays), today));
+  }
+  const unpaid = unpaidIn(cells);
+  return { total: codeDays(cells, "L") + unpaid, unpaid };
+}
 
 /**
  * Paid leave as "left / total for the fiscal year" at the close of a month. The
@@ -122,10 +149,9 @@ export function musterBlock(
     const cells = Array.from({ length: 31 }, (_, d): MusterCell => {
       if (d >= days) return "";
       const day = new Date(Date.UTC(year, month, d + 1));
-      const offday = day.getUTCDay() === 0 || day.getUTCDay() === 6 || offdays.has(iso(day));
-      return musterCell(p, day, offday, today);
+      return musterCell(p, day, isOffday(day, offdays), today);
     });
-    const unpaid = cells.reduce<number>((n, c) => n + (typeof c === "number" ? c : 0), 0);
+    const unpaid = unpaidIn(cells);
     const paid = codeDays(cells, "L");
     const balance = paidBalanceAt(p, new Date(Date.UTC(year, month, days)), fy, fyStart);
     return [i + 1, p.name, ...cells, paid, unpaid, paid + unpaid, codeDays(cells, "CL"), balance];
