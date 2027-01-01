@@ -3,6 +3,7 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import {
   fiscalYear,
+  fiscalYearRange,
   countDays,
   monthsAccrued,
   monthsElapsedInFiscalYear,
@@ -27,6 +28,9 @@ assert.equal(fiscalYear(new Date(2026, 3, 1)), "2026-2027");
 // Old-style fiscal year on Jan 15 2010 = 2009-2010
 const jan = new Date(2010, 0, 15);
 assert.equal(fiscalYear(jan), "2009-2010");
+// The year ends 31 March, on the IST calendar too (not 1 April).
+const fyEnd = fiscalYearRange("2026-2027").end;
+assert.equal(toDateOnly(fyEnd).toISOString().slice(0, 10), "2027-03-31");
 // Half day: 1 day -> 0.5
 assert.equal(countDays(new Date(2026, 8, 7), new Date(2026, 8, 7), true), 0.5);
 // 3 day span -> 3

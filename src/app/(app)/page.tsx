@@ -340,9 +340,8 @@ async function EmployeeDashboard({ user }: { user: CurrentUser }) {
   const start = await getFiscalStart();
   const fy = fiscalYear(new Date(), start);
   const today = toDateOnly(new Date());
-  const yearStart = new Date(Date.UTC(today.getUTCFullYear(), 0, 1));
 
-  const [balances, attendance, yearAttendance, leaveRequests, holidays] = await Promise.all([
+  const [balances, attendance, allAttendance, leaveRequests, holidays] = await Promise.all([
     prisma.leaveBalance.findMany({
       where: { userId: user.id, fiscalYear: fy },
       orderBy: { leaveType: "asc" },
@@ -350,9 +349,9 @@ async function EmployeeDashboard({ user }: { user: CurrentUser }) {
     prisma.attendance.findUnique({
       where: { userId_date: { userId: user.id, date: today } },
     }),
-    // The calendar walks this year; the holiday list shares the same window.
+    // Every year, so the calendar can page back past January.
     prisma.attendance.findMany({
-      where: { userId: user.id, date: { gte: yearStart } },
+      where: { userId: user.id },
       select: { date: true, type: true, punchIn: true, punchOut: true },
     }),
     prisma.leaveRequest.findMany({
@@ -433,7 +432,7 @@ async function EmployeeDashboard({ user }: { user: CurrentUser }) {
         description="Attendance, leave and holidays. Tap a day for details."
         holidays={holidays}
         today={iso(today)}
-        marks={dayMarks(yearAttendance, leaveRequests)}
+        marks={dayMarks(allAttendance, leaveRequests)}
       />
 
       <Card>

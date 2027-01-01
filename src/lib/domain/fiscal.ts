@@ -42,7 +42,8 @@ export function fiscalYearRange(
   const [startY, endY] = fy.split("-").map(Number);
   return {
     start: new Date(Date.UTC(startY, start.month, start.day)),
-    end: new Date(Date.UTC(endY, start.month, start.day) - 1), // day before next start
+    // Midnight of the day before the next start; 23:59 UTC is already the next day in IST.
+    end: new Date(Date.UTC(endY, start.month, start.day - 1)),
   };
 }
 

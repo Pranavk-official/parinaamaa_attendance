@@ -245,6 +245,8 @@ export function HolidaySettings({ holidays, today }: { holidays: Holiday[]; toda
   const [busy, startTransition] = useTransition();
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Past years stay marked on the calendar; the list keeps to this year on.
+  const listed = holidays.filter((h) => h.date >= today.slice(0, 4));
   const existing = date && holidays.find((h) => h.date === toIso(date));
 
   const pick = (d: Date | undefined) => {
@@ -326,12 +328,12 @@ export function HolidaySettings({ holidays, today }: { holidays: Holiday[]; toda
           </form>
         </div>
         <div className="flex min-w-0 flex-col gap-2">
-          <p className="text-sm font-medium">{holidays.length} scheduled</p>
-          {holidays.length === 0 ? (
+          <p className="text-sm font-medium">{listed.length} scheduled</p>
+          {listed.length === 0 ? (
             <NoHolidays hint="Pick a date on the calendar to add one." />
           ) : (
             <HolidayList
-              holidays={holidays}
+              holidays={listed}
               today={today}
               onPick={(h) => {
                 setMonth(toDay(h.date));

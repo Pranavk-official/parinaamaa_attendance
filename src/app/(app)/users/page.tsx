@@ -14,8 +14,6 @@ export default async function UsersPage() {
   requirePermission(user, "manage:users");
   const fy = fiscalYear(new Date(), await getFiscalStart());
   const today = toDateOnly(new Date());
-  // The calendar tab walks this year, as the employee's own dashboard does.
-  const yearStart = new Date(Date.UTC(today.getUTCFullYear(), 0, 1));
 
   const [users, roles, attendance, leaves, holidays] = await Promise.all([
     prisma.user.findMany({
@@ -33,12 +31,13 @@ export default async function UsersPage() {
       orderBy: { name: "asc" },
     }),
     prisma.role.findMany({ orderBy: { name: "asc" } }),
+    // ponytail: loads everyone's full history for the calendar tab; fetch per
+    // employee and year if this page gets slow.
     prisma.attendance.findMany({
-      where: { date: { gte: yearStart } },
       select: { userId: true, date: true, type: true, punchIn: true, punchOut: true },
     }),
     prisma.leaveRequest.findMany({
-      where: { status: { not: "REJECTED" }, endDate: { gte: yearStart } },
+      where: { status: { not: "REJECTED" } },
       select: {
         userId: true,
         type: true,
