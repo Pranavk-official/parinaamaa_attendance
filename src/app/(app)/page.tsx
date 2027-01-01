@@ -49,7 +49,7 @@ import {
 } from "@/lib/domain/leave-policy";
 import { prisma } from "@/lib/db/prisma";
 import { getFiscalStart, getHolidays } from "@/lib/domain/settings";
-import { fiscalYear, remainingDays, toDateOnly, countDays } from "@/lib/domain/fiscal";
+import { fiscalYear, fiscalYearRange, remainingDays, toDateOnly, countDays } from "@/lib/domain/fiscal";
 
 function iso(d: Date) {
   return toDateOnly(d).toISOString().slice(0, 10);
@@ -133,6 +133,7 @@ export default async function DashboardPage() {
 async function AdminDashboard({ user }: { user: CurrentUser }) {
   const start = await getFiscalStart();
   const fy = fiscalYear(new Date(), start);
+  const year = fiscalYearRange(fy, start);
   const today = toDateOnly(new Date());
   const active = activeUserWhere(today);
 
@@ -160,7 +161,7 @@ async function AdminDashboard({ user }: { user: CurrentUser }) {
       // The list above is capped for display; the stat card needs the real total.
       prisma.leaveRequest.count({ where: { status: "PENDING", user: active } }),
       prisma.leaveRequest.findMany({
-        where: { status: "APPROVED", user: active },
+        where: { status: "APPROVED", startDate: { gte: year.start, lte: year.end }, user: active },
         select: { type: true, startDate: true, endDate: true, isHalfDay: true },
       }),
       prisma.leaveRequest.count({
@@ -367,7 +368,11 @@ async function EmployeeDashboard({ user }: { user: CurrentUser }) {
     }),
     getHolidays(),
   ]);
-  const approved = leaveRequests.filter((l) => l.status === "APPROVED");
+  // Balances and usage are per fiscal year; only the calendar shows older leave.
+  const year = fiscalYearRange(fy, start);
+  const approved = leaveRequests.filter(
+    (l) => l.status === "APPROVED" && l.startDate >= year.start && l.startDate <= year.end
+  );
 
   const balance = (leaveType: (typeof ALLOCATABLE_LEAVE_TYPES)[number]) => {
     const b = balances.find((x) => x.leaveType === leaveType);

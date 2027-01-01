@@ -2,6 +2,8 @@
 // month, one row per employee, one cell per day. Pure, so scripts/check.ts can
 // assert it; export-payroll.ts feeds it from the database.
 
+import { countDays, remainingDays, type FiscalStart } from "./fiscal";
+
 export type MusterLeave = {
   type: "REGULAR" | "PAID" | "COMPENSATORY";
   startDate: Date;
@@ -17,6 +19,8 @@ export type MusterPerson = {
   attended: Map<string, "WFO" | "WFH" | "OFFDAY_WORK">;
   /** Approved leave only. */
   leaves: MusterLeave[];
+  /** This fiscal year's paid allocation; null when none was ever set. */
+  paid: { allocated: number; perMonth: number } | null;
 };
 
 export type MusterCell = number | string;
@@ -24,7 +28,7 @@ export type MusterCell = number | string;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-// Paid kinds print as codes and stay out of Total Leave, as on the paper sheet.
+// Leave drawn from a balance prints as a code; unpaid days print as numbers.
 const CODES = { PAID: "L", COMPENSATORY: "CL" } as const;
 
 /** What each mark means; the Reports page prints this next to the export. */
@@ -38,12 +42,14 @@ export const MUSTER_LEGEND: [code: string, meaning: string][] = [
   ["blank", "Weekend, holiday, or a day not over yet"],
 ];
 
+// Total is paid + unpaid. Comp off was earned by working an off-day, so it
+// stays out of the total, as on the paper sheet.
 export const MUSTER_TAIL = [
-  "Total Leave",
-  "Casual Leave",
-  "Earned Leave ",
-  "Sick Leave",
-  "Leave taken this month after deducting casual leave",
+  "Paid Leave (L)",
+  "Unpaid / Absent",
+  "Total Leave (Paid + Unpaid)",
+  "Comp Off (CL)",
+  "Paid Leave Balance (Left / FY Total)",
 ];
 
 /**
@@ -74,13 +80,36 @@ export function musterCell(p: MusterPerson, day: Date, offday: boolean, today: D
 const codeDays = (cells: MusterCell[], code: string) =>
   cells.reduce<number>((n, c) => n + (c === code ? 1 : c === `0.5 ${code}` ? 0.5 : 0), 0);
 
+/**
+ * Paid leave as "left / total for the fiscal year" at the close of a month. The
+ * total is the whole year's entitlement (from joining, until relieving). Taken
+ * days are charged as approval charges them: by calendar day, to the year the
+ * leave starts in.
+ */
+export function paidBalanceAt(
+  p: MusterPerson,
+  monthEnd: Date,
+  fy: { start: Date; end: Date },
+  fyStart: FiscalStart
+): MusterCell {
+  if (!p.paid) return "";
+  const until = p.relievingDate && p.relievingDate < fy.end ? p.relievingDate : fy.end;
+  const total = remainingDays({ ...p.paid, used: 0 }, fyStart, p.joinedDate, until);
+  const used = p.leaves
+    .filter((l) => l.type === "PAID" && l.startDate >= fy.start && l.startDate <= monthEnd)
+    .reduce((n, l) => n + countDays(l.startDate, l.endDate < monthEnd ? l.endDate : monthEnd, l.isHalfDay), 0);
+  return `${total - used} / ${total}`;
+}
+
 /** Rows for one month: the label row, the header, then one row per person. */
 export function musterBlock(
   year: number,
   month: number, // 0-11
   people: MusterPerson[],
   offdays: Set<string>,
-  today: Date
+  today: Date,
+  fy: { start: Date; end: Date },
+  fyStart: FiscalStart
 ): MusterCell[][] {
   const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const header = [
@@ -96,11 +125,10 @@ export function musterBlock(
       const offday = day.getUTCDay() === 0 || day.getUTCDay() === 6 || offdays.has(iso(day));
       return musterCell(p, day, offday, today);
     });
-    const total = cells.reduce<number>((n, c) => n + (typeof c === "number" ? c : 0), 0);
-    // The sheet's "Casual Leave" column holds comp off, "Earned Leave" paid leave.
-    const casual = codeDays(cells, "CL");
-    const earned = codeDays(cells, "L");
-    return [i + 1, p.name, ...cells, total, casual || "", earned || "", "", total];
+    const unpaid = cells.reduce<number>((n, c) => n + (typeof c === "number" ? c : 0), 0);
+    const paid = codeDays(cells, "L");
+    const balance = paidBalanceAt(p, new Date(Date.UTC(year, month, days)), fy, fyStart);
+    return [i + 1, p.name, ...cells, paid, unpaid, paid + unpaid, codeDays(cells, "CL"), balance];
   });
   const label = `${MONTHS[month]}/${String(year % 100).padStart(2, "0")}`;
   return [["", "", "", "", label], header, ...rows];

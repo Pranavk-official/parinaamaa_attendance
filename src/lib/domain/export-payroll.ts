@@ -3,10 +3,10 @@
 export { monthRange, periodRange } from "@/lib/domain/fiscal";
 import { periodRange, type PayrollPeriod } from "@/lib/domain/fiscal";
 import { prisma } from "@/lib/db/prisma";
-import { countDays, fiscalYear, fiscalYearRange, toDateOnly, unpaidDeduction } from "@/lib/domain/fiscal";
+import { countDaysWithin, fiscalYear, fiscalYearRange, toDateOnly, unpaidDeduction } from "@/lib/domain/fiscal";
 import { EMPLOYEE_WHERE, activeUserWhere, isUnpaidLeave } from "@/lib/domain/leave-policy";
 import { getFiscalStart, getPayrollDay } from "@/lib/domain/settings";
-import { musterBlock, type MusterCell, type MusterPerson } from "@/lib/domain/muster";
+import { MUSTER_TAIL, musterBlock, type MusterCell, type MusterPerson } from "@/lib/domain/muster";
 
 export type PayrollRow = {
   name: string;
@@ -138,7 +138,7 @@ export async function collectPayrollRows(period?: PayrollPeriod) {
     }
     const unpaidLeaveDays = leaves.reduce(
       (acc, l) =>
-        acc + (isUnpaidLeave(l.type) ? countDays(l.startDate, l.endDate, l.isHalfDay) : 0),
+        acc + (isUnpaidLeave(l.type) ? countDaysWithin(l, start, endExclusive) : 0),
       0
     );
     const h = payAt.get(u.id);
@@ -171,7 +171,7 @@ export async function collectPayrollRows(period?: PayrollPeriod) {
       totalHours: Math.round(totalHours * 100) / 100,
       offdayWorkDays: att.filter((a) => a.type === "OFFDAY_WORK").length,
       approvedLeaves: leaves.reduce(
-        (acc, l) => acc + countDays(l.startDate, l.endDate, l.isHalfDay),
+        (acc, l) => acc + countDaysWithin(l, start, endExclusive),
         0
       ),
       unpaidLeaveDays,
@@ -217,8 +217,8 @@ export async function collectMuster(monthKey?: string) {
     ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1))
     : new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
   const fy = fiscalYear(last, fyStart);
-  const { start } = fiscalYearRange(fy, fyStart);
-  const first = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1));
+  const range = fiscalYearRange(fy, fyStart);
+  const first = new Date(Date.UTC(range.start.getUTCFullYear(), range.start.getUTCMonth(), 1));
   const endExclusive = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 1));
 
   const [users, attendances, leaves, holidays] = await Promise.all([
@@ -231,7 +231,16 @@ export async function collectMuster(monthKey?: string) {
         ],
       },
       orderBy: { name: "asc" },
-      select: { id: true, name: true, joinedDate: true, relievingDate: true },
+      select: {
+        id: true,
+        name: true,
+        joinedDate: true,
+        relievingDate: true,
+        leaveBalances: {
+          where: { fiscalYear: fy, leaveType: "PAID" },
+          select: { allocated: true, perMonth: true },
+        },
+      },
     }),
     prisma.attendance.findMany({
       where: { date: { gte: first, lt: endExclusive } },
@@ -250,7 +259,7 @@ export async function collectMuster(monthKey?: string) {
   const people = new Map<string, MusterPerson>(
     users.map((u) => [
       u.id,
-      { name: u.name, joinedDate: u.joinedDate, relievingDate: u.relievingDate, attended: new Map(), leaves: [] },
+      { name: u.name, joinedDate: u.joinedDate, relievingDate: u.relievingDate, attended: new Map(), leaves: [], paid: u.leaveBalances[0] ?? null },
     ])
   );
   for (const a of attendances) people.get(a.userId)?.attended.set(a.date.toISOString().slice(0, 10), a.type);
@@ -265,7 +274,7 @@ export async function collectMuster(monthKey?: string) {
       (p) => (!p.joinedDate || p.joinedDate <= monthEnd) && (!p.relievingDate || p.relievingDate >= d)
     );
     const [year, month] = [d.getUTCFullYear(), d.getUTCMonth()];
-    blocks.push({ year, month, rows: musterBlock(year, month, onBooks, offdays, today) });
+    blocks.push({ year, month, rows: musterBlock(year, month, onBooks, offdays, today, range, fyStart) });
   }
   return { label: fy, blocks };
 }
@@ -323,7 +332,7 @@ export async function musterToXLSX(
           alignment: c === 1 ? { horizontal: "left", vertical: "center" } : CENTER,
           font: {
             bold: header || c >= DAY_COL + 31,
-            color: { rgb: header ? "111827" : MARK_COLOR[mark] ?? "111827" },
+            color: { rgb: isDay && !header ? MARK_COLOR[mark] ?? "111827" : "111827" },
           },
           ...(header || off
             ? { fill: { fgColor: { rgb: off ? (header ? "FCD34D" : "FEF3C7") : "E5E7EB" } } }
@@ -345,11 +354,7 @@ export async function musterToXLSX(
     { wch: 5 },
     { wch: 22 },
     ...Array.from({ length: 31 }, () => ({ wch: 5.5 })),
-    { wch: 10 },
-    { wch: 10 },
-    { wch: 10 },
-    { wch: 10 },
-    { wch: 24 },
+    ...MUSTER_TAIL.map(() => ({ wch: 14 })),
   ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, `Muster roll ${label}`);

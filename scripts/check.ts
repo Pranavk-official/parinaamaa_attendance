@@ -5,6 +5,7 @@ import {
   fiscalYear,
   fiscalYearRange,
   countDays,
+  countDaysWithin,
   monthsAccrued,
   monthsElapsedInFiscalYear,
   remainingDays,
@@ -14,7 +15,7 @@ import {
 } from "../src/lib/domain/fiscal";
 import { compensatoryEarned, isRelieved, leftEarly, resolveLeaveType } from "../src/lib/domain/leave-policy";
 import { monthRange, periodRange } from "../src/lib/domain/export-payroll";
-import { musterBlock, musterCell, type MusterPerson } from "../src/lib/domain/muster";
+import { musterBlock, musterCell, paidBalanceAt, type MusterPerson } from "../src/lib/domain/muster";
 import {
   leaveMailBody,
   leaveMailSubject,
@@ -38,6 +39,15 @@ assert.equal(countDays(new Date(2026, 8, 7), new Date(2026, 8, 9), false), 3);
 // A half day never spans a range, so it stays 0.5.
 const d = new Date(2026, 8, 7);
 assert.equal(countDays(d, d, true), 0.5);
+
+// A leave crossing a month end splits between the two payroll months.
+{
+  const l = { startDate: new Date("2026-06-29T00:00:00Z"), endDate: new Date("2026-07-02T00:00:00Z"), isHalfDay: false };
+  const [june, july, aug] = ["2026-06", "2026-07", "2026-08"].map((m) => monthRange(1, m));
+  assert.equal(countDaysWithin(l, june.start, june.endExclusive), 2);
+  assert.equal(countDaysWithin(l, july.start, july.endExclusive), 2);
+  assert.equal(countDaysWithin(l, aug.start, aug.endExclusive), 0);
+}
 
 // Annual lump: remaining is allocated minus used.
 assert.equal(remainingDays({ allocated: 5, perMonth: 0, used: 1.5 }), 3.5);
@@ -200,6 +210,7 @@ assert.equal(isRelieved(relieved, new Date("2026-10-28T18:31:00Z")), true); // 0
       { type: "REGULAR", startDate: d("2026-06-08"), endDate: d("2026-06-09"), isHalfDay: false },
       { type: "REGULAR", startDate: d("2026-06-10"), endDate: d("2026-06-10"), isHalfDay: true },
     ],
+    paid: { allocated: 0, perMonth: 2 },
   };
   const cell = (day: string, offday = false) => musterCell(p, d(day), offday, today);
   assert.equal(cell("2026-06-02"), "_"); // before joining
@@ -214,15 +225,23 @@ assert.equal(isRelieved(relieved, new Date("2026-10-28T18:31:00Z")), true); // 0
   assert.equal(cell("2026-06-20"), ""); // today, not punched yet
   assert.equal(cell("2026-06-22"), ""); // future
 
-  const block = musterBlock(2026, 5, [p], new Set(), today);
+  const april = { month: 3, day: 1 };
+  const fy = fiscalYearRange("2026-2027", april);
+  const block = musterBlock(2026, 5, [p], new Set(), today, fy, april);
   assert.equal(block[0][4], "Jun/26");
   assert.equal(block[1][2 + 29], 30); // June has 30 days...
   assert.equal(block[1][2 + 30], ""); // ...so column 31 is blank
-  const row = block[2];
-  // Total counts 8, 9, 10 (half), 11, 12, 15-19 as leave or absence; L kept apart.
-  assert.equal(row[33], 4.5 + 5);
-  assert.equal(row[34], ""); // no comp off (CL)
-  assert.equal(row[35], 1); // one paid leave (L)
+  // Paid: the 5th. Unpaid: 8, 9, 10 (half), 11, 12, 15-19. Total adds the two.
+  // Balance: 2 a month for the 10 months from joining to 31 March, one taken.
+  assert.deepEqual(block[2].slice(33), [1, 9.5, 10.5, 0, "19 / 20"]);
+  // The next month carries on from that balance.
+  p.leaves.push({ type: "PAID", startDate: d("2026-07-10"), endDate: d("2026-07-10"), isHalfDay: true });
+  assert.equal(paidBalanceAt(p, d("2026-07-31"), fy, april), "18.5 / 20");
+  // Leave from the previous fiscal year is not charged to this one.
+  p.leaves.push({ type: "PAID", startDate: d("2026-03-31"), endDate: d("2026-03-31"), isHalfDay: false });
+  assert.equal(paidBalanceAt(p, d("2026-07-31"), fy, april), "18.5 / 20");
+  // On the books before April: the full 12 months.
+  assert.equal(paidBalanceAt({ ...p, joinedDate: null }, d("2027-03-31"), fy, april), "22.5 / 24");
 }
 
 console.log("fiscal checks passed");
